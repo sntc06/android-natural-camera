@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: The LineageOS Project
+# SPDX-License-Identifier: Apache-2.0
+
+# Modified for the independent android-natural-camera distribution.
+version = 1
+SPDX-PackageName = "android-natural-camera"
+SPDX-PackageSupplier = "sntc06"
+SPDX-PackageDownloadLocation = "https://github.com/sntc06/android-natural-camera"
+
+[[annotations]]
+path = [".gitignore", "app/.gitignore", "lens_launcher/.gitignore"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "The LineageOS Project"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "gradle/wrapper/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2007-2023 Gradle, Inc."
+SPDX-License-Identifier = "Apache-2.0"
