@@ -19,7 +19,6 @@ import android.os.PowerManager
 import android.util.Log
 import android.view.OrientationEventListener
 import androidx.camera.core.AspectRatio
-import androidx.camera.core.ExperimentalZeroShutterLag
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.extensions.ExtensionMode
@@ -171,6 +170,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
      * The initial camera mode.
      */
     var initialCameraMode = preferencesRepository.lastCameraMode.value
+        .takeIf { it in CameraMode.tabs } ?: CameraMode.PHOTO
 
     /**
      * The initial camera facing.
@@ -224,7 +224,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(),
-            initialValue = preferencesRepository.lastCameraMode.value,
+            initialValue = initialCameraMode,
         )
 
     /**
@@ -608,25 +608,6 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     // Photo
 
     /**
-     * Photo capture mode.
-     * @see ImageCapture.CaptureMode
-     */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val photoCaptureMode = cameraConfiguration
-        .mapLatest { cameraConfiguration ->
-            when (cameraConfiguration) {
-                is CameraConfiguration.Photo -> cameraConfiguration.photoCaptureMode
-                else -> preferencesRepository.photoCaptureMode.value
-            }
-        }
-        .flowOn(Dispatchers.IO)
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(),
-            initialValue = preferencesRepository.photoCaptureMode.value,
-        )
-
-    /**
      * Photo aspect ratio.
      * @see AspectRatio.Ratio
      */
@@ -664,14 +645,11 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     /**
      * Whether the user should be able to select a photo effect.
      */
-    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
     val isPhotoEffectButtonVisible = combine(
         cameraConfiguration,
         cameraMode,
-        photoCaptureMode,
-    ) { cameraConfiguration, cameraMode, photoCaptureMode ->
+    ) { cameraConfiguration, cameraMode ->
         cameraMode == CameraMode.PHOTO &&
-                photoCaptureMode != ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG &&
                 cameraConfiguration.camera.supportedExtensionModes.size > 1
     }
 
@@ -942,19 +920,9 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
             launch {
                 // Track all user preferences that requires a rebind
                 combine<Any?, _>(
-                    preferencesRepository.photoCaptureMode,
                     preferencesRepository.enableZsl,
-                    preferencesRepository.usePhotoJpegUltraHdr,
-                    preferencesRepository.enableRawImageCapture,
-                    preferencesRepository.disableJpegWithRaw,
                     preferencesRepository.videoStabilization,
                     preferencesRepository.videoMirrorMode,
-                    preferencesRepository.edgeMode,
-                    preferencesRepository.noiseReductionMode,
-                    preferencesRepository.shadingMode,
-                    preferencesRepository.colorCorrectionAberrationMode,
-                    preferencesRepository.distortionCorrectionMode,
-                    preferencesRepository.hotPixelMode,
                 ) { }.drop(1).collectLatest {
                     updateConfiguration<CameraConfiguration> { cameraConfiguration ->
                         createInitialCameraConfiguration(
@@ -1080,6 +1048,8 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
         // been taken
         val onImageSavedCallback = object : ImageCapture.OnImageSavedCallback {
             override fun onCaptureStarted() {
+                Log.i("MinimalJPEG", "Capture started after " +
+                        "${android.os.SystemClock.elapsedRealtime() - captureStart} ms")
                 emitEvent(Event.PhotoCaptureStatus.CaptureStarted)
 
                 cameraSoundsUtils.playShutterClick()
@@ -1303,12 +1273,12 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     /**
      * Switch to the previous camera mode.
      */
-    fun previousCameraMode() = cameraMode.value.previous()?.let { setCameraMode(it) }
+    fun previousCameraMode() = CameraMode.tabs.previous(cameraMode.value)?.let { setCameraMode(it) }
 
     /**
      * Switch to the next camera mode.
      */
-    fun nextCameraMode() = cameraMode.value.next()?.let { setCameraMode(it) }
+    fun nextCameraMode() = CameraMode.tabs.next(cameraMode.value)?.let { setCameraMode(it) }
 
     /**
      * Cycle flash mode
@@ -1633,12 +1603,12 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
         } ?: compatibleCameras.firstOrNull()
     }
 
-    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
     private fun createInitialCameraConfiguration(
         camera: Camera,
         cameraMode: CameraMode,
     ) = when (cameraMode) {
         CameraMode.PHOTO -> run {
+            val zslRequested = preferencesRepository.enableZsl.value
             val options = CameraConfiguration.Camera2Options(
                 edgeMode = EdgeMode.OFF.takeIf { it in camera.supportedEdgeModes },
                 noiseReductionMode = listOf(NoiseReductionMode.OFF, NoiseReductionMode.MINIMAL)
@@ -1652,15 +1622,16 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
                 },
                 hotPixelMode = HotPixelMode.OFF.takeIf { it in camera.supportedHotPixelModes },
             )
-            Log.i("MinimalJPEG", "Camera ${camera.cameraId} JPEG requests: $options")
+            Log.i("MinimalJPEG", "Camera ${camera.cameraId} ZSL requested=$zslRequested " +
+                    "JPEG requests: $options")
             CameraConfiguration.Photo(
                 camera = camera,
                 extensionMode = ExtensionMode.NONE,
                 camera2Options = options,
-                photoCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
                 photoAspectRatio = preferencesRepository.photoAspectRatio.value,
                 enableHighResolution = false,
                 photoOutputFormat = PhotoOutputFormat.JPEG,
+                requestDeviceZsl = zslRequested,
             )
         }
 
@@ -1687,7 +1658,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
 
             CameraConfiguration.Video(
                 camera = camera,
-                camera2Options = buildVideoCamera2Options(camera),
+                camera2Options = CameraConfiguration.Camera2Options.DEFAULT,
                 videoQuality = videoQuality,
                 videoFrameRate = videoFrameRate,
                 videoDynamicRange = videoDynamicRange,
@@ -1700,36 +1671,6 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
             camera = camera,
         )
     }
-
-    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
-    private fun buildVideoCamera2Options(
-        camera: Camera,
-    ) = CameraConfiguration.Camera2Options(
-        edgeMode = preferencesRepository.edgeMode.value?.takeIf {
-            camera.supportedEdgeModes.contains(it)
-                    && EdgeMode.ALLOWED_MODES_ON_VIDEO_MODE.contains(it)
-        },
-        noiseReductionMode = preferencesRepository.noiseReductionMode.value?.takeIf {
-            camera.supportedNoiseReductionModes.contains(it)
-                    && NoiseReductionMode.ALLOWED_MODES_ON_VIDEO_MODE.contains(it)
-        },
-        shadingMode = preferencesRepository.shadingMode.value?.takeIf {
-            camera.supportedShadingModes.contains(it)
-                    && ShadingMode.ALLOWED_MODES_ON_VIDEO_MODE.contains(it)
-        },
-        colorCorrectionAberrationMode = preferencesRepository.colorCorrectionAberrationMode.value?.takeIf {
-            camera.supportedColorCorrectionAberrationModes.contains(it)
-                    && ColorCorrectionAberrationMode.ALLOWED_MODES_ON_VIDEO_MODE.contains(it)
-        },
-        distortionCorrectionMode = preferencesRepository.distortionCorrectionMode.value?.takeIf {
-            camera.supportedDistortionCorrectionModes.contains(it)
-                    && DistortionCorrectionMode.ALLOWED_MODES_ON_VIDEO_MODE.contains(it)
-        },
-        hotPixelMode = preferencesRepository.hotPixelMode.value?.takeIf {
-            camera.supportedHotPixelModes.contains(it)
-                    && HotPixelMode.ALLOWED_MODES_ON_VIDEO_MODE.contains(it)
-        },
-    )
 
     /**
      * Reconfigure the camera session. This helper method will also handle concurrency.

@@ -4,11 +4,13 @@ An independent Android camera experiment based on [LineageOS Aperture](https://g
 
 ## How photos are captured
 
-CameraX requests standard JPEG in minimize-latency mode. Photo capture skips RAW development, Ultra HDR, zero-shutter-lag and vendor extensions. Autofocus, autoexposure and automatic white balance remain available.
+CameraX requests standard JPEG in fixed minimize-latency mode. The mode selector and swipe gestures switch between Photo and Video. Photo capture skips RAW development, Ultra HDR and vendor extensions. Autofocus, autoexposure and automatic white balance remain available.
+
+To use zero-shutter lag (ZSL), enable ZSL in settings and turn flash off. ZSL is off by default. The app requests Camera2 `CONTROL_ENABLE_ZSL` if the camera exposes that key. This hint is disabled for flash and torch. Other cameras retain minimize-latency capture. The MinimalJPEG log reports requests and callback timing. Neither confirms that the device selected an earlier frame.
 
 On each camera the app requests `OFF` for edge enhancement, noise reduction, lens shading correction, chromatic aberration correction, distortion correction and hot pixel correction when supported. Noise reduction falls back to `MINIMAL` if available. Unsupported controls use device defaults. The camera ISP can still process the image.
 
-The inherited settings UI still shows some controls that this prototype overrides. Video follows the upstream capture path.
+Photo output is fixed to standard JPEG. The settings screen omits RAW, Ultra HDR and manual processing overrides. Video uses the device defaults for those six processing controls.
 
 ## Build and test
 

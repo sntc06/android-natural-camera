@@ -43,7 +43,7 @@ class CameraModeSelectorLayout @JvmOverloads constructor(
     init {
         inflate(context, R.layout.camera_mode_selector_layout, this)
 
-        for (cameraMode in CameraMode.entries) {
+        for (cameraMode in CameraMode.tabs) {
             cameraToButton[cameraMode] = MaterialButton::class.cast(
                 layoutInflater.inflate(
                     R.layout.camera_mode_button, this, false
@@ -64,6 +64,8 @@ class CameraModeSelectorLayout @JvmOverloads constructor(
     }
 
     fun setCurrentCameraMode(cameraMode: CameraMode) {
+        isVisible = cameraMode in CameraMode.tabs
+        if (!isVisible) return
         val currentCameraModeButton =
             cameraToButton[cameraMode] ?: throw Exception("No button for $cameraMode")
 

@@ -72,17 +72,6 @@
         <item>nothing</item>
     </string-array>
 
-    <!-- Photo capture mode Preference -->
-    <string-array name="photo_capture_mode_entries" translatable="false">
-        <item>@string/photo_capture_mode_maximize_quality</item>
-        <item>@string/photo_capture_mode_minimize_latency</item>
-    </string-array>
-
-    <string-array name="photo_capture_mode_values" translatable="false">
-        <item>maximize_quality</item>
-        <item>minimize_latency</item>
-    </string-array>
-
     <!-- Edge mode preference -->
     <string-array name="edge_mode_entries" translatable="false">
         <item>@string/edge_mode_default</item>

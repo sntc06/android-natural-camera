@@ -27,5 +27,9 @@ enum class CameraMode(
             FlashMode.OFF,
             FlashMode.TORCH,
         ),
-    ),
+    );
+
+    companion object {
+        val tabs = listOf(PHOTO, VIDEO)
+    }
 }

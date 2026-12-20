@@ -72,17 +72,17 @@ sealed interface CameraConfiguration {
      *
      * @param photoAspectRatio The [AspectRatio.Ratio] to use
      * @param enableHighResolution Whether to enable high resolution or not
-     * @param photoCaptureMode The `ImageCapture.CAPTURE_MODE_*` to use
      * @param photoOutputFormat The [PhotoOutputFormat] to use
+     * @param requestDeviceZsl Request device-side ZSL in minimize-latency mode.
      */
     data class Photo(
         override val camera: Camera,
         override val extensionMode: Int,
         override val camera2Options: Camera2Options,
-        val photoCaptureMode: Int,
         val photoAspectRatio: Int,
         val enableHighResolution: Boolean,
         val photoOutputFormat: PhotoOutputFormat,
+        val requestDeviceZsl: Boolean,
     ) : CameraConfiguration {
         override val cameraMode = CameraMode.PHOTO
     }

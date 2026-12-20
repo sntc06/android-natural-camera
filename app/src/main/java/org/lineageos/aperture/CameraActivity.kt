@@ -11,6 +11,9 @@ import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.hardware.camera2.CameraAccessException
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
@@ -41,7 +44,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
-import androidx.camera.core.ExperimentalZeroShutterLag
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.MirrorMode
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -77,6 +79,7 @@ import coil3.video.VideoFrameDecoder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.guava.await
@@ -145,8 +148,9 @@ import kotlin.math.abs
 import kotlin.reflect.safeCast
 import androidx.camera.core.CameraState as CameraXCameraState
 
-@androidx.annotation.OptIn(ExperimentalCamera2Interop::class, ExperimentalZeroShutterLag::class)
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+    private var requestOptionsJob: Job? = null
     // View models
     private val viewModel by viewModels<CameraViewModel>()
 
@@ -354,9 +358,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             viewModel.initialCameraMode = CameraMode.VIDEO
             viewModel.initialCameraFacing = CameraFacing.BACK
         },
-        ShortcutsUtils.SHORTCUT_ID_QR to {
-            viewModel.initialCameraMode = CameraMode.QR
-        },
+
     )
     private val assistantIntent
         get() = AssistantIntent.fromIntent(intent)
@@ -1469,6 +1471,21 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
     }
 
+    private fun supportsDeviceZsl(id: String): Boolean {
+        val supported = try {
+            getSystemService(CameraManager::class.java).getCameraCharacteristics(id)
+                .availableCaptureRequestKeys.contains(CaptureRequest.CONTROL_ENABLE_ZSL)
+        } catch (e: CameraAccessException) {
+            Log.w("MinimalJPEG", "Cannot query camera $id for device ZSL", e)
+            false
+        } catch (e: IllegalArgumentException) {
+            Log.w("MinimalJPEG", "Camera $id is no longer available", e)
+            false
+        }
+        Log.i("MinimalJPEG", "Camera $id device ZSL key available=$supported")
+        return supported
+    }
+
     /**
      * Rebind cameraProvider use cases
      */
@@ -1481,6 +1498,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         previewBlurView.freeze()
         previewBlurView.isVisible = true
 
+        requestOptionsJob?.cancel()
         // Unbind previous use cases
         viewModel.cameraController.unbind()
 
@@ -1509,13 +1527,6 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         val cameraUseCases = when (cameraConfiguration) {
             is CameraConfiguration.Photo -> {
                 require(
-                    cameraConfiguration.photoCaptureMode != ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
-                            || cameraConfiguration.camera.supportsZsl
-                ) {
-                    "Requested ZSL capture mode when the camera doesn't support it"
-                }
-
-                require(
                     cameraConfiguration.camera.supportedPhotoOutputFormats.contains(
                         cameraConfiguration.photoOutputFormat
                     )
@@ -1525,7 +1536,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                     } not supported by camera ${cameraConfiguration.camera.cameraId})"
                 }
 
-                viewModel.cameraController.imageCaptureMode = cameraConfiguration.photoCaptureMode
+                viewModel.cameraController.imageCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
 
                 viewModel.cameraController.imageOutputFormat = when (
                     cameraConfiguration.photoOutputFormat
@@ -1632,7 +1643,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         viewModel.cameraController.bindToLifecycle(this)
 
         // Wait for camera to be ready
-        lifecycleScope.launch {
+        requestOptionsJob = lifecycleScope.launch {
             viewModel.cameraController.initializationFuture.await()
 
             val camera2CameraControl = viewModel.cameraController.camera2CameraControl ?: run {
@@ -1643,7 +1654,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             val camera2Options = cameraConfiguration.camera2Options
 
             // Set Camera2 CaptureRequest options
-            camera2CameraControl.setCaptureRequestOptions(CaptureRequestOptions.Builder()
+            val builder = CaptureRequestOptions.Builder()
                 .setFrameRate(
                     when (cameraConfiguration) {
                         is CameraConfiguration.Video -> cameraConfiguration.videoFrameRate
@@ -1668,8 +1679,23 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 .setColorCorrectionAberrationMode(camera2Options.colorCorrectionAberrationMode)
                 .setDistortionCorrectionMode(camera2Options.distortionCorrectionMode)
                 .setHotPixelMode(camera2Options.hotPixelMode)
-                .build()
-            )
+
+            val id = cameraConfiguration.camera.cameraId
+            val deviceZsl = cameraConfiguration is CameraConfiguration.Photo &&
+                    cameraConfiguration.requestDeviceZsl && supportsDeviceZsl(id)
+            if (!deviceZsl) {
+                // Replacing the whole set also removes any previous device ZSL override.
+                camera2CameraControl.setCaptureRequestOptions(builder.build())
+                return@launch
+            }
+
+            // This is a hint for STILL_CAPTURE. The HAL decides which frame to use.
+            viewModel.flashMode.collect { flash ->
+                val enabled = flash == FlashMode.OFF
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_ENABLE_ZSL, enabled)
+                camera2CameraControl.setCaptureRequestOptions(builder.build())
+                Log.i("MinimalJPEG", "Camera $id CONTROL_ENABLE_ZSL=$enabled flash=$flash")
+            }
         }
 
         // Restore settings that can be set on the fly

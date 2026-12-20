@@ -16,7 +16,6 @@ import org.lineageos.aperture.R
 object ShortcutsUtils {
     const val SHORTCUT_ID_SELFIE = "shortcut_selfie"
     const val SHORTCUT_ID_VIDEO = "shortcut_video"
-    const val SHORTCUT_ID_QR = "shortcut_qr"
 
     fun registerShortcuts(context: Context) {
         val shortcutManager = context.getSystemService(ShortcutManager::class.java)
@@ -41,16 +40,7 @@ object ShortcutsUtils {
                         .setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 )
                 .build(),
-            ShortcutInfo.Builder(context, SHORTCUT_ID_QR)
-                .setShortLabel(context.getString(R.string.shortcut_qr))
-                .setLongLabel(context.getString(R.string.shortcut_qr))
-                .setIcon(Icon.createWithResource(context, R.drawable.ic_shortcut_qr))
-                .setIntent(
-                    Intent(context, CameraActivity::class.java)
-                        .setAction(SHORTCUT_ID_QR)
-                        .setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                )
-                .build()
+
         )
     }
 }

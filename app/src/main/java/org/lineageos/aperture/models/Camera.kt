@@ -15,7 +15,6 @@ import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.ExperimentalLensFacing
-import androidx.camera.core.ExperimentalZeroShutterLag
 import androidx.camera.core.ImageCapture
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.video.Quality
@@ -33,7 +32,6 @@ import kotlin.reflect.safeCast
 @OptIn(
     ExperimentalCamera2Interop::class,
     ExperimentalLensFacing::class,
-    ExperimentalZeroShutterLag::class,
 )
 class Camera private constructor(
     cameraInfo: CameraInfo,
@@ -140,8 +138,6 @@ class Camera private constructor(
             add(VideoStabilizationMode.ON_PREVIEW)
         }
     }
-
-    val supportsZsl = cameraInfo.isZslSupported
 
     val cameraXCameraState = cameraInfo.cameraState.asFlow<CameraState>()
 

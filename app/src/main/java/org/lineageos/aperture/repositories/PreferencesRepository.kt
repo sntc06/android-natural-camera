@@ -7,7 +7,6 @@ package org.lineageos.aperture.repositories
 
 import android.content.Context
 import androidx.camera.core.AspectRatio
-import androidx.camera.core.ImageCapture
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.video.Quality
 import androidx.core.content.edit
@@ -21,20 +20,14 @@ import kotlinx.coroutines.flow.shareIn
 import org.lineageos.aperture.ext.preferenceFlow
 import org.lineageos.aperture.models.CameraFacing
 import org.lineageos.aperture.models.CameraMode
-import org.lineageos.aperture.models.ColorCorrectionAberrationMode
-import org.lineageos.aperture.models.DistortionCorrectionMode
-import org.lineageos.aperture.models.EdgeMode
 import org.lineageos.aperture.models.FlashMode
 import org.lineageos.aperture.models.FrameRate
 import org.lineageos.aperture.models.GestureAction
 import org.lineageos.aperture.models.GridMode
 import org.lineageos.aperture.models.HardwareKey
-import org.lineageos.aperture.models.HotPixelMode
-import org.lineageos.aperture.models.NoiseReductionMode
 import org.lineageos.aperture.models.Preference
 import org.lineageos.aperture.models.Preference.Companion.enumPreference
 import org.lineageos.aperture.models.Preference.Companion.primitivePreference
-import org.lineageos.aperture.models.ShadingMode
 import org.lineageos.aperture.models.TimerMode
 import org.lineageos.aperture.models.VideoDynamicRange
 import org.lineageos.aperture.models.VideoMirrorMode
@@ -120,46 +113,10 @@ class PreferencesRepository(
     ).asPreferenceHolder()
 
     /**
-     * Desired [ImageCapture.CaptureMode] for photos.
-     */
-    val photoCaptureMode = enumPreference(
-        key = "photo_capture_mode",
-        defaultValue = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
-        enumToPreferenceValue = mapOf(
-            ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY to "maximize_quality",
-            ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY to "minimize_latency",
-        ),
-    ).asPreferenceHolder()
-
-    /**
      * Whether zero shutter lag should be used when available.
      */
     val enableZsl = primitivePreference(
         key = "enable_zsl",
-        defaultValue = false,
-    ).asPreferenceHolder()
-
-    /**
-     * Whether JPEG Ultra HDR should be used to store images if available.
-     */
-    val usePhotoJpegUltraHdr = primitivePreference(
-        key = "use_photo_jpeg_ultra_hdr",
-        defaultValue = true,
-    ).asPreferenceHolder()
-
-    /**
-     * Enable RAW image capture.
-     */
-    val enableRawImageCapture = primitivePreference(
-        key = "enable_raw_image_capture",
-        defaultValue = false,
-    ).asPreferenceHolder()
-
-    /**
-     * Whether storing JPEG should be disabled when using RAW.
-     */
-    val disableJpegWithRaw = primitivePreference(
-        key = "disable_jpeg_with_raw",
         defaultValue = false,
     ).asPreferenceHolder()
 
@@ -304,105 +261,6 @@ class PreferencesRepository(
     val videoStabilization = primitivePreference(
         key = "video_stabilization",
         defaultValue = true,
-    ).asPreferenceHolder()
-
-    /**
-     * Desired [EdgeMode].
-     */
-    val edgeMode = enumPreference(
-        key = "edge_mode",
-        defaultValue = null,
-        enumMapper = { it: EdgeMode? ->
-            when (it) {
-                null -> "default"
-                EdgeMode.OFF -> "off"
-                EdgeMode.FAST -> "fast"
-                EdgeMode.HIGH_QUALITY -> "high_quality"
-                EdgeMode.ZERO_SHUTTER_LAG -> "zero_shutter_lag"
-            }
-        },
-    ).asPreferenceHolder()
-
-    /**
-     * Desired [NoiseReductionMode].
-     */
-    val noiseReductionMode = enumPreference(
-        key = "noise_reduction_mode",
-        defaultValue = null,
-        enumMapper = { it: NoiseReductionMode? ->
-            when (it) {
-                null -> "default"
-                NoiseReductionMode.OFF -> "off"
-                NoiseReductionMode.FAST -> "fast"
-                NoiseReductionMode.HIGH_QUALITY -> "high_quality"
-                NoiseReductionMode.MINIMAL -> "minimal"
-                NoiseReductionMode.ZERO_SHUTTER_LAG -> "zero_shutter_lag"
-            }
-        },
-    ).asPreferenceHolder()
-
-    /**
-     * Desired [ShadingMode].
-     */
-    val shadingMode = enumPreference(
-        key = "shading_mode",
-        defaultValue = null,
-        enumMapper = { it: ShadingMode? ->
-            when (it) {
-                null -> "default"
-                ShadingMode.OFF -> "off"
-                ShadingMode.FAST -> "fast"
-                ShadingMode.HIGH_QUALITY -> "high_quality"
-            }
-        },
-    ).asPreferenceHolder()
-
-    /**
-     * Desired [ColorCorrectionAberrationMode].
-     */
-    val colorCorrectionAberrationMode = enumPreference(
-        key = "color_correction_aberration_mode",
-        defaultValue = null,
-        enumMapper = { it: ColorCorrectionAberrationMode? ->
-            when (it) {
-                null -> "default"
-                ColorCorrectionAberrationMode.OFF -> "off"
-                ColorCorrectionAberrationMode.FAST -> "fast"
-                ColorCorrectionAberrationMode.HIGH_QUALITY -> "high_quality"
-            }
-        },
-    ).asPreferenceHolder()
-
-    /**
-     * Desired [DistortionCorrectionMode].
-     */
-    val distortionCorrectionMode = enumPreference(
-        key = "distortion_correction_mode",
-        defaultValue = null,
-        enumMapper = { it: DistortionCorrectionMode? ->
-            when (it) {
-                null -> "default"
-                DistortionCorrectionMode.OFF -> "off"
-                DistortionCorrectionMode.FAST -> "fast"
-                DistortionCorrectionMode.HIGH_QUALITY -> "high_quality"
-            }
-        },
-    ).asPreferenceHolder()
-
-    /**
-     * Desired [HotPixelMode].
-     */
-    val hotPixelMode = enumPreference(
-        key = "hot_pixel_mode",
-        defaultValue = null,
-        enumMapper = { it: HotPixelMode? ->
-            when (it) {
-                null -> "default"
-                HotPixelMode.OFF -> "off"
-                HotPixelMode.FAST -> "fast"
-                HotPixelMode.HIGH_QUALITY -> "high_quality"
-            }
-        },
     ).asPreferenceHolder()
 
     /**
