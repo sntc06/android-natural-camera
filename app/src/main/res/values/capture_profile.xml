@@ -1,0 +1,4 @@
+<resources>
+    <bool name="minimal_jpeg">false</bool>
+    <bool name="forward_raw">false</bool>
+</resources>

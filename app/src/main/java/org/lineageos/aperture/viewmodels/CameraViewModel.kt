@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Modified for android-natural-camera: direct JPEG capture and output.
 package org.lineageos.aperture.viewmodels
 
 import android.animation.ValueAnimator
@@ -92,8 +91,12 @@ import org.lineageos.aperture.models.TimerMode
 import org.lineageos.aperture.qr.QrImageAnalyzer
 import org.lineageos.aperture.repositories.CameraRepository
 import org.lineageos.aperture.utils.CameraSoundsUtils
+import org.lineageos.aperture.R
 import org.lineageos.aperture.utils.StorageUtils
 import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlinx.coroutines.asExecutor
+import org.lineageos.aperture.utils.UnprocessedPhotoProcessor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -104,6 +107,8 @@ import kotlin.reflect.safeCast
  * live data regarding the setting currently enabled.
  */
 class CameraViewModel(application: Application) : ApertureViewModel(application) {
+    private val forwardRaw = application.resources.getBoolean(R.bool.forward_raw)
+    private val minimalJpeg = application.resources.getBoolean(R.bool.minimal_jpeg)
     // System services
     private val locationManager = applicationContext.getSystemService(LocationManager::class.java)
     private val powerManager = applicationContext.getSystemService(PowerManager::class.java)
@@ -1042,6 +1047,14 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
         val captureStart = android.os.SystemClock.elapsedRealtime()
         val imageOutputFormat = cameraController.imageOutputFormat
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            imageOutputFormat == ImageCapture.OUTPUT_FORMAT_RAW && !inSingleCaptureMode.value
+        ) {
+            takeUnprocessedPhoto()
+            return
+        }
+        Log.i("Unprocessed", "Standard capture format=$imageOutputFormat")
+
         val mimeType = when (imageOutputFormat) {
             ImageCapture.OUTPUT_FORMAT_JPEG,
             ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR,
@@ -1086,8 +1099,10 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
             }
 
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                val elapsed = android.os.SystemClock.elapsedRealtime() - captureStart
-                Log.i("MinimalJPEG", "Saved format=${output.imageFormat} in $elapsed ms")
+                if (minimalJpeg) {
+                    val elapsed = android.os.SystemClock.elapsedRealtime() - captureStart
+                    Log.i("MinimalJPEG", "Saved format=${output.imageFormat} in $elapsed ms")
+                }
                 Log.d(
                     LOG_TAG,
                     "Photo capture succeeded: ${output.savedUri} format = ${output.imageFormat}"
@@ -1156,6 +1171,65 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
                 ContextCompat.getMainExecutor(applicationContext),
                 onImageSavedCallback,
             )
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private fun takeUnprocessedPhoto() {
+        val timestamp = System.currentTimeMillis()
+        val gps = location.value.takeIf { saveLocation.value == true }
+        val resolver = applicationContext.contentResolver
+        val executor = ContextCompat.getMainExecutor(applicationContext)
+        fun fail(error: Exception) {
+            Log.e("Unprocessed", "RAW capture or conversion failed", error)
+            cameraState.value = CameraState.IDLE
+            emitEvent(Event.PhotoCaptureStatus.Error(
+                error as? ImageCaptureException ?: ImageCaptureException(
+                    ImageCapture.ERROR_FILE_IO, "DNG conversion failed", error
+                )
+            ))
+        }
+
+        val dng = try {
+            File.createTempFile("capture-", ".dng", applicationContext.cacheDir)
+        } catch (error: Exception) {
+            return fail(error)
+        }
+        try {
+            val options = ImageCapture.OutputFileOptions.Builder(dng).build()
+            cameraController.takePicture(options, executor, object : ImageCapture.OnImageSavedCallback {
+                override fun onCaptureStarted() {
+                    emitEvent(Event.PhotoCaptureStatus.CaptureStarted)
+                    cameraSoundsUtils.playShutterClick()
+                }
+
+                override fun onError(exc: ImageCaptureException) {
+                    dng.delete()
+                    fail(exc)
+                }
+
+                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                    // Finish publishing even if the activity is closed during RAW conversion.
+                    Dispatchers.IO.asExecutor().execute {
+                        val uri = try {
+                            UnprocessedPhotoProcessor.save(resolver, dng, timestamp, gps, forwardRaw)
+                        } catch (error: Exception) {
+                            executor.execute { fail(error) }
+                            return@execute
+                        } finally {
+                            dng.delete()
+                        }
+                        executor.execute {
+                            cameraState.value = CameraState.IDLE
+                            mediaRepository.broadcastNewPicture(uri)
+                            emitEvent(Event.PhotoCaptureStatus.ImageSaved(uri, null))
+                        }
+                    }
+                }
+            })
+        } catch (error: Exception) {
+            dng.delete()
+            fail(error)
         }
     }
 
@@ -1388,9 +1462,25 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     }
 
     /**
-     * Version A always uses the base camera without extensions.
+     * Cycle the extension mode.
      */
-    fun cycleExtensionMode() = false
+    fun cycleExtensionMode() =
+        updateConfiguration<CameraConfiguration.Photo> { cameraConfiguration ->
+            if (minimalJpeg || forwardRaw) return@updateConfiguration cameraConfiguration
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                cameraConfiguration.photoOutputFormat == PhotoOutputFormat.RAW
+            ) return@updateConfiguration cameraConfiguration
+            val supportedExtensionModes = cameraConfiguration.camera.supportedExtensionModes
+            val extensionMode = supportedExtensionModes.toList().sorted().next(
+                cameraConfiguration.extensionMode
+            ) ?: error("No extension mode supported by the camera")
+
+            preferencesRepository.photoEffect.value = extensionMode
+
+            cameraConfiguration.copy(
+                extensionMode = extensionMode,
+            )
+        }
 
     /**
      * Cycle the photo aspect ratio.
@@ -1639,28 +1729,91 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
         cameraMode: CameraMode,
     ) = when (cameraMode) {
         CameraMode.PHOTO -> run {
-            val options = CameraConfiguration.Camera2Options(
-                edgeMode = EdgeMode.OFF.takeIf { it in camera.supportedEdgeModes },
-                noiseReductionMode = listOf(NoiseReductionMode.OFF, NoiseReductionMode.MINIMAL)
-                    .firstOrNull { it in camera.supportedNoiseReductionModes },
-                shadingMode = ShadingMode.OFF.takeIf { it in camera.supportedShadingModes },
-                colorCorrectionAberrationMode = ColorCorrectionAberrationMode.OFF.takeIf {
-                    it in camera.supportedColorCorrectionAberrationModes
-                },
-                distortionCorrectionMode = DistortionCorrectionMode.OFF.takeIf {
-                    it in camera.supportedDistortionCorrectionModes
-                },
-                hotPixelMode = HotPixelMode.OFF.takeIf { it in camera.supportedHotPixelModes },
-            )
-            Log.i("MinimalJPEG", "Camera ${camera.cameraId} JPEG requests: $options")
+            if (minimalJpeg || (forwardRaw && (inSingleCaptureMode.value ||
+                    PhotoOutputFormat.RAW !in camera.supportedPhotoOutputFormats))) {
+                val options = CameraConfiguration.Camera2Options(
+                    edgeMode = EdgeMode.OFF.takeIf { it in camera.supportedEdgeModes },
+                    noiseReductionMode = listOf(NoiseReductionMode.OFF, NoiseReductionMode.MINIMAL)
+                        .firstOrNull { it in camera.supportedNoiseReductionModes },
+                    shadingMode = ShadingMode.OFF.takeIf { it in camera.supportedShadingModes },
+                    colorCorrectionAberrationMode = ColorCorrectionAberrationMode.OFF.takeIf {
+                        it in camera.supportedColorCorrectionAberrationModes
+                    },
+                    distortionCorrectionMode = DistortionCorrectionMode.OFF.takeIf {
+                        it in camera.supportedDistortionCorrectionModes
+                    },
+                    hotPixelMode = HotPixelMode.OFF.takeIf { it in camera.supportedHotPixelModes },
+                )
+                Log.i("MinimalJPEG", "Camera ${camera.cameraId} JPEG requests: $options")
+                return@run CameraConfiguration.Photo(
+                    camera = camera,
+                    extensionMode = ExtensionMode.NONE,
+                    camera2Options = options,
+                    photoCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+                    photoAspectRatio = preferencesRepository.photoAspectRatio.value,
+                    enableHighResolution = false,
+                    photoOutputFormat = PhotoOutputFormat.JPEG,
+                )
+            }
+            // PoC: keep external capture intents and non-RAW cameras on the stock path.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !inSingleCaptureMode.value &&
+                PhotoOutputFormat.RAW in camera.supportedPhotoOutputFormats
+            ) {
+                return@run CameraConfiguration.Photo(
+                    camera = camera,
+                    extensionMode = ExtensionMode.NONE,
+                    camera2Options = CameraConfiguration.Camera2Options.DEFAULT,
+                    photoCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+                    photoAspectRatio = preferencesRepository.photoAspectRatio.value,
+                    enableHighResolution = false,
+                    photoOutputFormat = PhotoOutputFormat.RAW,
+                )
+            }
+            // Enable ZSL when requested by the user and supported by the camera
+            val photoCaptureMode = when (
+                val photoCaptureMode = preferencesRepository.photoCaptureMode.value
+            ) {
+                ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY -> when (
+                    preferencesRepository.enableZsl.value && camera.supportsZsl
+                ) {
+                    true -> ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
+                    false -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+                }
+
+                else -> photoCaptureMode
+            }
+
+            val usePhotoJpegUltraHdr = preferencesRepository.usePhotoJpegUltraHdr.value
+            val enableRawImageCapture = preferencesRepository.enableRawImageCapture.value
+            val disableJpegWithRaw = preferencesRepository.disableJpegWithRaw.value
+            val photoOutputFormat = when {
+                inSingleCaptureMode.value -> PhotoOutputFormat.JPEG
+
+                enableRawImageCapture
+                        && disableJpegWithRaw
+                        && camera.supportedPhotoOutputFormats.contains(
+                    PhotoOutputFormat.RAW
+                ) -> PhotoOutputFormat.RAW
+
+                enableRawImageCapture && camera.supportedPhotoOutputFormats.contains(
+                    PhotoOutputFormat.RAW_JPEG
+                ) -> PhotoOutputFormat.RAW_JPEG
+
+                usePhotoJpegUltraHdr && camera.supportedPhotoOutputFormats.contains(
+                    PhotoOutputFormat.JPEG_ULTRA_HDR
+                ) -> PhotoOutputFormat.JPEG_ULTRA_HDR
+
+                else -> PhotoOutputFormat.JPEG
+            }
+
             CameraConfiguration.Photo(
                 camera = camera,
-                extensionMode = ExtensionMode.NONE,
-                camera2Options = options,
-                photoCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+                extensionMode = preferencesRepository.photoEffect.value,
+                camera2Options = buildPhotoCamera2Options(camera, photoCaptureMode),
+                photoCaptureMode = photoCaptureMode,
                 photoAspectRatio = preferencesRepository.photoAspectRatio.value,
-                enableHighResolution = false,
-                photoOutputFormat = PhotoOutputFormat.JPEG,
+                enableHighResolution = overlaysRepository.enableHighResolution,
+                photoOutputFormat = photoOutputFormat,
             )
         }
 
@@ -1700,6 +1853,73 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
             camera = camera,
         )
     }
+
+    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
+    private fun buildPhotoCamera2Options(
+        camera: Camera,
+        photoCaptureMode: Int,
+    ) = CameraConfiguration.Camera2Options(
+        edgeMode = preferencesRepository.edgeMode.value?.takeIf {
+            camera.supportedEdgeModes.contains(it) && when (
+                photoCaptureMode
+            ) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG ->
+                    EdgeMode.ALLOWED_MODES_ON_ZSL.contains(it)
+
+                else -> true
+            }
+        },
+        noiseReductionMode = preferencesRepository.noiseReductionMode.value?.takeIf {
+            camera.supportedNoiseReductionModes.contains(it) && when (
+                photoCaptureMode
+            ) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG ->
+                    NoiseReductionMode.ALLOWED_MODES_ON_ZSL.contains(it)
+
+                else -> true
+            }
+        },
+        shadingMode = preferencesRepository.shadingMode.value?.takeIf {
+            camera.supportedShadingModes.contains(it) && when (
+                photoCaptureMode
+            ) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG ->
+                    ShadingMode.ALLOWED_MODES_ON_ZSL.contains(it)
+
+                else -> true
+            }
+        },
+        colorCorrectionAberrationMode = preferencesRepository.colorCorrectionAberrationMode.value?.takeIf {
+            camera.supportedColorCorrectionAberrationModes.contains(it) && when (
+                photoCaptureMode
+            ) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG ->
+                    ColorCorrectionAberrationMode.ALLOWED_MODES_ON_ZSL.contains(it)
+
+                else -> true
+            }
+        },
+        distortionCorrectionMode = preferencesRepository.distortionCorrectionMode.value?.takeIf {
+            camera.supportedDistortionCorrectionModes.contains(it) && when (
+                photoCaptureMode
+            ) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG ->
+                    DistortionCorrectionMode.ALLOWED_MODES_ON_ZSL.contains(it)
+
+                else -> true
+            }
+        },
+        hotPixelMode = preferencesRepository.hotPixelMode.value?.takeIf {
+            camera.supportedHotPixelModes.contains(it) && when (
+                photoCaptureMode
+            ) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG ->
+                    HotPixelMode.ALLOWED_MODES_ON_ZSL.contains(it)
+
+                else -> true
+            }
+        },
+    )
 
     @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
     private fun buildVideoCamera2Options(

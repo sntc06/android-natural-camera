@@ -1,4 +1,3 @@
-// Modified for android-natural-camera: standalone JPEG test build.
 /*
  * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
@@ -42,7 +41,23 @@ android {
             )
         }
 
-        debug { applicationIdSuffix = ".minimaljpeg" }
+        debug {
+            // Append .dev to package name so we won't conflict with AOSP build.
+            applicationIdSuffix = ".dev"
+        }
+
+        create("b4f") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".b4f"
+            matchingFallbacks += "debug"
+            ndk { abiFilters += "arm64-v8a" }
+        }
+
+        create("minimalJpeg") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".minimaljpeg"
+            matchingFallbacks += "debug"
+        }
     }
 
     compileOptions {

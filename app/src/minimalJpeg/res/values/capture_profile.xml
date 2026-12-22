@@ -1,0 +1,4 @@
+<resources>
+    <bool name="minimal_jpeg">true</bool>
+
+</resources>

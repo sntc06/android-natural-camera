@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="Aperture B4-F" tools:replace="android:label">
+        <activity-alias android:name=".CameraLauncher"
+            android:label="Aperture B4-F" tools:replace="android:label" />
+    </application>
+</manifest>
